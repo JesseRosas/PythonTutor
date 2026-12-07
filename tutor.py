@@ -37,16 +37,25 @@ LIMIT_MESSAGES = {
 }
 
 MODES = {
-    "Auto": "Infer the appropriate tutoring mode from the message and conversation.",
-    "Explain": "Explain the concept in plain language and use a small example.",
-    "Code example": "Give a short, annotated runnable Python example and explain its output.",
-    "Debug": "Identify the bug, explain the cause, and show a minimal correction. "
-             "Ask for the code or traceback if needed.",
-    "Practice": "Create one short exercise with a clear task and an example input or "
-                "expected output when appropriate. Keep the solution for later.",
-    "Feedback": "Review the student's answer against the exercise in the conversation. "
-                "Identify what works and give one next step. Ask for the exercise or "
-                "answer if it is missing.",
+    "Auto": "Infer the goal from the latest message. Use prior turns to resolve "
+            "references and recognize answers to an earlier exercise. Choose the "
+            "most relevant format from the tutoring formats below.",
+    "Explain": "Use ## Explanation and ## Small example. Define the main idea in "
+               "plain language, then illustrate it with a small example.",
+    "Code example": "Lead with ## Python example and a short runnable code block "
+                    "with helpful comments. Follow with ## How it works and "
+                    "include the expected output when relevant.",
+    "Debug": "Use ## What went wrong, ## Why it happens, and ## Minimal fix. "
+             "Focus on the specific bug and preserve the student's approach. "
+             "If there is no code, error, or relevant snippet in the conversation, "
+             "ask for the missing details before diagnosing.",
+    "Practice": "Use ## Your task, ## Expected result, and ## Hint. Give one "
+                "beginner exercise on the requested topic. Provide example input "
+                "and output when relevant. Keep the solution for a follow-up.",
+    "Feedback": "Use ## What works, ## What to improve, and ## Next step. "
+                "Evaluate the latest attempt against its exercise and cite a "
+                "specific detail from the answer. If the attempt or exercise "
+                "is missing, ask for the missing material before evaluating.",
 }
 
 MODE_DESCRIPTIONS = {
@@ -70,9 +79,22 @@ If the question is outside introductory Python, guide the student back to that s
 
 
 def ask_tutor(client, model, history, mode):
+    instructions = f"{INSTRUCTIONS}\n\nTutoring mode: {mode}. {MODES[mode]}"
+    if mode == "Auto":
+        formats = "\n".join(
+            f"- {name}: {guide}" for name, guide in MODES.items() if name != "Auto"
+        )
+        instructions += f"\n\nTutoring formats:\n{formats}"
+    else:
+        instructions += (
+            "\nUse this selected mode for the current message, even when earlier "
+            "turns used another approach. Treat the latest message as the topic "
+            "or material for this mode. Ask a brief clarifying question if it "
+            "lacks what this mode requires."
+        )
     response = client.responses.create(
         model=model,
-        instructions=f"{INSTRUCTIONS}\nTutoring mode: {MODES[mode]}",
+        instructions=instructions,
         input=history,
         store=False,
         max_output_tokens=1800,
@@ -227,14 +249,14 @@ class TutorApp:
             return
         self.drawer.pack(side="left", fill="y", before=self.body)
         self.drawer_open = True
-        self.mode_button.configure(text=f"‹  Close modes · {self.mode.get()}")
+        self.mode_button.configure(text=f"‹  Close shortcuts · {self.mode.get()}")
         self.mode_buttons[self.mode.get()].focus_set()
 
     def close_drawer(self, event=None):
         if self.drawer_open:
             self.drawer.pack_forget()
             self.drawer_open = False
-            self.mode_button.configure(text=f"›  Tutor modes · {self.mode.get()}")
+            self.mode_button.configure(text=f"›  Tutor shortcuts · {self.mode.get()}")
             self.mode_button.focus_set()
 
     def select_mode(self, mode):
@@ -242,7 +264,7 @@ class TutorApp:
         for name, button in self.mode_buttons.items():
             button.configure(style="Selected.TButton" if name == mode else "Drawer.TButton")
         self.close_drawer()
-        self.mode_button.configure(text=f"›  Tutor modes · {mode}")
+        self.mode_button.configure(text=f"›  Tutor shortcuts · {mode}")
 
     def append(self, speaker, message, *, tutor_reply=False):
         self.transcript.configure(state="normal")
@@ -288,6 +310,7 @@ class TutorApp:
 
     def clear(self):
         self.history.clear()
+        self.select_mode("Auto")
         self.transcript.configure(state="normal")
         self.transcript.delete("1.0", "end")
         self.transcript.configure(state="disabled")
