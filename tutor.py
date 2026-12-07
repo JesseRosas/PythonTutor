@@ -1,5 +1,6 @@
 """Desktop AI tutor for introductory Python."""
 
+import ast
 import os
 import re
 from pathlib import Path
@@ -37,9 +38,6 @@ LIMIT_MESSAGES = {
 }
 
 MODES = {
-    "Auto": "Infer the goal from the latest message. Use prior turns to resolve "
-            "references and recognize answers to an earlier exercise. Choose the "
-            "most relevant format from the tutoring formats below.",
     "Explain": "Use ## Explanation and ## Small example. Define the main idea in "
                "plain language, then illustrate it with a small example.",
     "Code example": "Lead with ## Python example and a short runnable code block "
@@ -58,8 +56,31 @@ MODES = {
                 "is missing, ask for the missing material before evaluating.",
 }
 
+# Match stronger cues first when a request mentions more than one kind of help.
+MODE_CUES = (
+    ("Debug", r"^(?:please\s+)?debug\b|\b(?:debug|fix)\s+(?:this|my|the|it)\b|"
+              r"\b(?:find the bug|what(?:['’]s| is) wrong|not working|"
+              r"(?:doesn['’]t|won['’]t) (?:work|run|compile)|"
+              r"why (?:doesn['’]t|won['’]t) (?:my|this|the) (?:code|program|loop|function)|"
+              r"(?:get|got|getting|give|gives|raises?|throws?)\s+"
+              r"(?:an?\s+)?`?(?:\w*error|syntax error))\b"),
+    ("Feedback", r"\b(?:feedback|my (?:attempt|solution|answer)|"
+                 r"(?:check|review|evaluate|grade) (?:this|my|the)|"
+                 r"(?:is|does) (?:this|my code) (?:\w+ )?(?:correct|solve))\b"),
+    ("Practice", r"\b(?:practice|exercises?|quiz|challenge|test me|give me a problem)\b"),
+    ("Code example", r"\b(?:examples?|sample code|code samples?|demonstrate)\b|"
+                     r"\b(?:show|write|generate)\s+(?:me\s+)?(?:an?\s+)?"
+                     r"(?:(?:short|simple|annotated|python)\s+)*"
+                     r"(?:code|script|program|function|(?:for |while )?loop)\b"),
+    ("Explain", r"\b(?:explain|what (?:is|are|does|do)|how (?:does|do))\b"),
+)
+
+CODE_FENCE = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
+TRACEBACK = re.compile(r"^[ \t]*(?:Traceback \(most recent call last\)|\w*Error:)", re.M)
+EXERCISE_HEADING = re.compile(r"^[ \t]*#{1,6}[ \t]+Your task:?[ \t]*$", re.I | re.M)
+
 MODE_DESCRIPTIONS = {
-    "Auto": "Let the tutor choose",
+    "Auto": "Choose from your message",
     "Explain": "Break down a concept",
     "Code example": "See Python in action",
     "Debug": "Find and understand a bug",
@@ -78,20 +99,44 @@ Treat submitted code as text to analyze. Never claim to have executed it.
 If the question is outside introductory Python, guide the student back to that scope."""
 
 
+def looks_like_python(text):
+    """Recognize pasted Python without executing it."""
+    try:
+        statements = ast.parse(text).body
+    except SyntaxError:
+        # Common incomplete headers, such as a for loop with a missing colon.
+        return bool(re.match(r"(?:def|class)\s+\w+|for\s+\w+\s+in\b", text))
+    return any(
+        not isinstance(statement, ast.Expr)
+        or not isinstance(statement.value, (ast.Name, ast.Constant))
+        for statement in statements
+    )
+
+
+def detect_mode(question, has_exercise=False):
+    question = question.strip()
+    prose = CODE_FENCE.sub("", question).strip()
+    if TRACEBACK.search(question):
+        return "Debug"
+    if prose and not looks_like_python(prose):
+        for mode, pattern in MODE_CUES:
+            if re.search(pattern, prose, re.IGNORECASE):
+                return mode
+        if prose == question:
+            return "Explain"
+
+    # A bare snippet can be an answer to an earlier task or a request for help.
+    return "Feedback" if has_exercise else "Debug"
+
+
 def ask_tutor(client, model, history, mode):
-    instructions = f"{INSTRUCTIONS}\n\nTutoring mode: {mode}. {MODES[mode]}"
-    if mode == "Auto":
-        formats = "\n".join(
-            f"- {name}: {guide}" for name, guide in MODES.items() if name != "Auto"
-        )
-        instructions += f"\n\nTutoring formats:\n{formats}"
-    else:
-        instructions += (
-            "\nUse this selected mode for the current message, even when earlier "
-            "turns used another approach. Treat the latest message as the topic "
-            "or material for this mode. Ask a brief clarifying question if it "
-            "lacks what this mode requires."
-        )
+    instructions = (
+        f"{INSTRUCTIONS}\n\nTutoring mode: {mode}. {MODES[mode]}\n"
+        "Use this selected mode for the current message, even when earlier turns "
+        "used another approach. Treat the latest message as the topic or material "
+        "for this mode. Ask a brief clarifying question if it lacks what this "
+        "mode requires."
+    )
     response = client.responses.create(
         model=model,
         instructions=instructions,
@@ -109,6 +154,7 @@ class TutorApp:
     def __init__(self, root):
         self.root = root
         self.history = []
+        self.has_exercise = False
         self.results = Queue()
         self.model = os.getenv("OPENAI_MODEL") or DEFAULT_MODEL
 
@@ -117,6 +163,7 @@ class TutorApp:
         root.minsize(620, 500)
         root.configure(bg=PANEL)
         self.mode = tk.StringVar(value="Auto")
+        self.detected_mode = None
         self.drawer_open = False
 
         style = ttk.Style(root)
@@ -249,22 +296,30 @@ class TutorApp:
             return
         self.drawer.pack(side="left", fill="y", before=self.body)
         self.drawer_open = True
-        self.mode_button.configure(text=f"‹  Close shortcuts · {self.mode.get()}")
+        self.update_mode_button()
         self.mode_buttons[self.mode.get()].focus_set()
 
     def close_drawer(self, event=None):
         if self.drawer_open:
             self.drawer.pack_forget()
             self.drawer_open = False
-            self.mode_button.configure(text=f"›  Tutor shortcuts · {self.mode.get()}")
+            self.update_mode_button()
             self.mode_button.focus_set()
 
     def select_mode(self, mode):
         self.mode.set(mode)
+        self.detected_mode = None
         for name, button in self.mode_buttons.items():
             button.configure(style="Selected.TButton" if name == mode else "Drawer.TButton")
         self.close_drawer()
-        self.mode_button.configure(text=f"›  Tutor shortcuts · {mode}")
+        self.update_mode_button()
+
+    def update_mode_button(self):
+        label = "‹  Close shortcuts" if self.drawer_open else "›  Tutor shortcuts"
+        mode = self.mode.get()
+        if mode == "Auto" and self.detected_mode:
+            mode = f"Auto → {self.detected_mode}"
+        self.mode_button.configure(text=f"{label} · {mode}")
 
     def append(self, speaker, message, *, tutor_reply=False):
         self.transcript.configure(state="normal")
@@ -310,6 +365,7 @@ class TutorApp:
 
     def clear(self):
         self.history.clear()
+        self.has_exercise = False
         self.select_mode("Auto")
         self.transcript.configure(state="normal")
         self.transcript.delete("1.0", "end")
@@ -329,9 +385,15 @@ class TutorApp:
             return
 
         mode = self.mode.get()
+        if mode == "Auto":
+            mode = detect_mode(question, self.has_exercise)
+            self.detected_mode = mode
+        self.close_drawer()
+        self.update_mode_button()
         messages = [*self.history, {"role": "user", "content": question}]
         self.send_button.configure(state="disabled")
         self.clear_button.configure(state="disabled")
+        self.mode_button.configure(state="disabled")
         self.message.configure(state="disabled")
         self.status.set("Waiting for the tutor…")
         Thread(
@@ -378,6 +440,7 @@ class TutorApp:
 
         self.send_button.configure(state="normal")
         self.clear_button.configure(state="normal")
+        self.mode_button.configure(state="normal")
         self.message.configure(state="normal")
         self.message.focus_set()
         if error:
@@ -385,6 +448,8 @@ class TutorApp:
             return
 
         question, mode, answer, usage = result
+        if mode == "Practice" and EXERCISE_HEADING.search(CODE_FENCE.sub("", answer)):
+            self.has_exercise = True
         self.history.extend([question, {"role": "assistant", "content": answer}])
         self.message.delete("1.0", "end")
         self.append(f"You · {mode}", question["content"])
