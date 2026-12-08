@@ -23,13 +23,6 @@ Create a local `.env` file if you don't already have one, then enter your key af
 .venv/bin/python tutor.py
 ```
 
-On macOS with Homebrew Python 3.14, install its matching GUI package with `brew install python-tk@3.14` and use `/opt/homebrew/bin/python3.14` on Apple Silicon. If `ensurepip` fails because Python loads an incompatible Expat library, the following workaround was verified on the development Mac with Homebrew Expat installed. Start with a fresh `.venv` built for this interpreter.
-
-```sh
-DYLD_LIBRARY_PATH=/opt/homebrew/opt/expat/lib /opt/homebrew/bin/python3.14 -m venv .venv &&
-DYLD_LIBRARY_PATH=/opt/homebrew/opt/expat/lib .venv/bin/python -m pip install -r requirements.txt
-```
-
 ## Automatic tutoring modes
 
 With **Auto** selected, the app matches keywords and phrases locally each time you click **Send**. The GUI displays the mode before the API call, for example **Auto → Practice**, and the request uses that mode's instructions. Ordinary questions without a more specific cue use Explain. Use **Tutor shortcuts** to pick a mode manually or switch back to Auto.
