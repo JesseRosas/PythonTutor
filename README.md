@@ -4,24 +4,48 @@ A Towson black-and-gold desktop tutor for introductory Python. Ask about variabl
 
 ## Run locally
 
-Use Python with Tkinter and an OpenAI API project with available credits. Run these commands from the repository folder.
+### 1. Open the project
+
+Clone or download this repository. In VS Code, open the folder containing `tutor.py` and `requirements.txt`, then choose **Terminal → New Terminal**. Run the following commands from that folder.
+
+### 2. Check that Tkinter works
+
+Tkinter is the Python library that opens the tutor window. Test it with:
 
 ```sh
 python3 -m tkinter
 ```
 
-Close the demo window, then set up the project.
+If a small demo window opens, close it and continue. If the command fails, use a Python installation with Tkinter support before moving on.
+
+### 3. Create a virtual environment and install dependencies
+
+The first command creates a project-local environment called `.venv`. Once it succeeds, run the second command to install the required packages.
 
 ```sh
-python3 -m venv .venv &&
+python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ```
 
-Create a local `.env` file if you don't already have one, then enter your key after `OPENAI_API_KEY=`. Git ignores that file. The app uses `gpt-5-mini` by default. You can set `OPENAI_MODEL` to another Responses API model available to your project.
+### 4. Add your OpenAI API key
+
+Create a file named `.env` next to `tutor.py`. Replace the placeholder below with your own key from an OpenAI API project with available credits, then save the file.
+
+```dotenv
+OPENAI_API_KEY=your_openai_api_key_here
+```
+
+Git ignores `.env`. The app uses `gpt-5-mini` by default. To use a different Responses API model available to your project, set `OPENAI_MODEL` in the same file.
+
+### 5. Launch and test the tutor
+
+Run this command from the project folder each time you want to open the app.
 
 ```sh
 .venv/bin/python tutor.py
 ```
+
+Leave **Auto** selected, type “What does a Python function do?” and click **Send**. The mode label should show **Auto → Explain**. A reply and token counts in the footer confirm the API connection is working.
 
 ## Automatic tutoring modes
 
